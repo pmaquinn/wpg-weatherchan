@@ -1,23 +1,23 @@
 # Retro Winnipeg Weather Channel
 # By probnot
 
-from tkinter import *
+from tkinter import Tk, Label, Canvas, Frame, TclError
+from tkinter import font as tkfont
 import time
 import datetime
-# from datetime import datetime
-import asyncio # for env_canada
-import textwrap # used to format forecast text
+import asyncio
+import textwrap
 from env_canada import ECWeather
-import feedparser # for RSS feed
-import requests # for RSS feed
-import json # for RSS feed
-import pygame # for background music
-import random # for background music
-import os # for background music
-import re # for word shortener
+import feedparser
+import pygame
+import random
+import os
+import re
 
 prog = "wpg-weather"
 ver = "2.0.9"
+DISPLAY_FONT = "Star3"
+CLOCK_FONT = "7-Segment Normal"
 # 2.0.9 [2024-02-11]
 # - Fixed bug that has old blue colour upon launch (line 817), also changed blue to 0x00006D as noted in 2.0.8 but missed
 # - Updated RSS section -- old code assumed at least 8 entries. new code is flexible up to max pixel size, also fixed it so it actually refreshes
@@ -50,8 +50,9 @@ ver = "2.0.9"
 # DEF clock Updater
 def clock():
 
-    current = time.strftime("%-I %M %S").rjust(8," ")
-    timeText.configure(text=current)
+    current = time.strftime("%H%M%S")
+    for label, digits in zip(clock_digits, (current[:2], current[2:4], current[4:])):
+        label.configure(text=digits)
     root.after(1000, clock) # run every 1sec
     
 # DEF main weather pages 
@@ -86,20 +87,21 @@ def weather_page(PageColour, PageNum):
         pressure = str(ec_en_wpg.conditions["pressure"]["value"])   
         tendency = ec_en_wpg.conditions["tendency"]["value"]
         dewpoint = str(ec_en_wpg.conditions["dewpoint"]["value"])
-        uv_index = str(ec_en_wpg.conditions["uv_index"]["value"]) if ec_en_wpg.conditions["uv_index"] and ec_en_wpg.conditions["uv_index"]["value"] != None else "--"
-        pop = str(ec_en_wpg.conditions["pop"]["value"]) if ec_en_wpg.conditions["pop"] and ec_en_wpg.conditions["pop"]["value"] != None else "0"
+        uv_value = weather_value(ec_en_wpg, "uv_index")
+        uv_index = str(uv_value) if uv_value != "" else "--"
+        pop = str(weather_value(ec_en_wpg, "pop", 0))
         
         # check severity of uv index
-        if ec_en_wpg.conditions["uv_index"]["value"] != None:
-            if ec_en_wpg.conditions["uv_index"]["value"] <= 2:
+        if uv_value != "":
+            if uv_value <= 2:
                 uv_cat = "LOW"
-            elif ec_en_wpg.conditions["uv_index"]["value"] > 2 and ec_en_wpg.conditions["uv_index"]["value"] <= 5:
+            elif uv_value <= 5:
                 uv_cat = "MODERT"
-            elif ec_en_wpg.conditions["uv_index"]["value"] > 5 and ec_en_wpg.conditions["uv_index"]["value"] <= 7:
+            elif uv_value <= 7:
                 uv_cat = "HIGH"
-            elif ec_en_wpg.conditions["uv_index"]["value"] > 7 and ec_en_wpg.conditions["uv_index"]["value"] <= 10:
+            elif uv_value <= 10:
                 uv_cat = "V.HIGH"
-            elif ec_en_wpg.conditions["uv_index"]["value"] > 10:
+            else:
                 uv_cat = "EXTRM"
         else:
             uv_cat = ""
@@ -150,16 +152,19 @@ def weather_page(PageColour, PageNum):
         debug_msg(("WEATHER_PAGE-display page " + str(PageNum)),2)  
 
         # pull text forecasts from env_canada
-        wsum_day1 = textwrap.wrap(ec_en_wpg.conditions["text_summary"]["value"].upper(), 35)
-        wsum_day2 = textwrap.wrap(ec_en_wpg.daily_forecasts[1]["period"].upper() + ".." + ec_en_wpg.daily_forecasts[1]["text_summary"].upper(), 35)
-        wsum_day3 = textwrap.wrap(ec_en_wpg.daily_forecasts[2]["period"].upper() + ".." + ec_en_wpg.daily_forecasts[2]["text_summary"].upper(), 35)
-        wsum_day4 = textwrap.wrap(ec_en_wpg.daily_forecasts[3]["period"].upper() + ".." + ec_en_wpg.daily_forecasts[3]["text_summary"].upper(), 35)    
-        wsum_day5 = textwrap.wrap(ec_en_wpg.daily_forecasts[4]["period"].upper() + ".." + ec_en_wpg.daily_forecasts[4]["text_summary"].upper(), 35)
-        wsum_day6 = textwrap.wrap(ec_en_wpg.daily_forecasts[5]["period"].upper() + ".." + ec_en_wpg.daily_forecasts[5]["text_summary"].upper(), 35)   
+        day1 = str(weather_value(ec_en_wpg, "text_summary", "Forecast unavailable")).upper()
+        wsum_day1 = textwrap.wrap(day1, 35)
+        wsum_days = []
+        for forecast in ec_en_wpg.daily_forecasts[:6]:
+            period = str(forecast.get("period", "")).upper()
+            summary = str(forecast.get("text_summary", "")).upper()
+            wsum_days.append(textwrap.wrap(period + (".." if period and summary else "") + summary, 35))
         
         # build text_forecast string
         global text_forecast
-        text_forecast = wsum_day1 + linebreak + wsum_day2 + linebreak + wsum_day3 + linebreak + wsum_day4 + linebreak + wsum_day5 + linebreak + wsum_day6
+        text_forecast = wsum_day1 + linebreak
+        for wrapped_day in wsum_days:
+            text_forecast = text_forecast + wrapped_day + linebreak
     
         # create 8 lines of text
         s1 = "WINNIPEG CITY FORECAST".center(35," ")
@@ -198,10 +203,7 @@ def weather_page(PageColour, PageNum):
         if len(text_forecast) <= 14:
             debug_msg(("WEATHER_PAGE-display page " + str(PageNum) + " skipped!"),2)
             PageNum = PageNum + 1 #skip this page
-            if (PageColour == "#0000A5"): # blue
-                PageColour = "#6D0000" # red
-            else:
-                PageColour = "#0000A5" # blue 
+            s1 = s2 = s3 = s4 = s5 = s6 = s7 = s8 = ""
         else:
             debug_msg(("WEATHER_PAGE-display page " + str(PageNum)),2)   
         
@@ -391,16 +393,14 @@ def weather_page(PageColour, PageNum):
         local_tz = datetime.datetime.now(datetime.timezone.utc).astimezone().tzinfo
  
         # convert hourly forecast data in 2 hour intervals to lists
-        hrly_period = [ec_en_wpg.hourly_forecasts[0]["period"], ec_en_wpg.hourly_forecasts[2]["period"], ec_en_wpg.hourly_forecasts[4]["period"], ec_en_wpg.hourly_forecasts[6]["period"],
-            ec_en_wpg.hourly_forecasts[8]["period"], ec_en_wpg.hourly_forecasts[10]["period"], ec_en_wpg.hourly_forecasts[12]["period"] ]
-        hrly_temp = [ec_en_wpg.hourly_forecasts[0]["temperature"], ec_en_wpg.hourly_forecasts[2]["temperature"], ec_en_wpg.hourly_forecasts[4]["temperature"], ec_en_wpg.hourly_forecasts[6]["temperature"],
-            ec_en_wpg.hourly_forecasts[8]["temperature"], ec_en_wpg.hourly_forecasts[10]["temperature"], ec_en_wpg.hourly_forecasts[12]["temperature"] ]   
-        hrly_cond= [str(ec_en_wpg.hourly_forecasts[0]["condition"]), str(ec_en_wpg.hourly_forecasts[2]["condition"]), str(ec_en_wpg.hourly_forecasts[4]["condition"]), 
-            str(ec_en_wpg.hourly_forecasts[6]["condition"]), str(ec_en_wpg.hourly_forecasts[8]["condition"]), str(ec_en_wpg.hourly_forecasts[10]["condition"]), 
-            str(ec_en_wpg.hourly_forecasts[12]["condition"]) ]              
+        hourly = ec_en_wpg.hourly_forecasts
+        selected = [hourly[index] for index in range(0, min(len(hourly), 13), 2)]
+        hrly_period = [item.get("period") for item in selected]
+        hrly_temp = [item.get("temperature", "--") for item in selected]
+        hrly_cond = [str(item.get("condition", "")) for item in selected]
         
         # convert period to local time
-        hrly_period_local = list(map(lambda x: x.astimezone(), hrly_period))
+        hrly_period_local = [x.astimezone() if hasattr(x, "astimezone") else None for x in hrly_period]
 
         # convert conditions to upper caps
         # hrly_cond_cap = list(map(str.upper, hrly_cond))
@@ -411,13 +411,15 @@ def weather_page(PageColour, PageNum):
         
         # create 8 lines of text           
         s1 = ("WINNIPEG HOURLY FORECAST").center(35," ")
-        s2 = "" + (str(hrly_period_local[0].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[0])).rjust(3," ") + " C  " + hrly_cond[0][0:13]
-        s3 = "" + (str(hrly_period_local[1].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[1])).rjust(3," ") + " C  " + hrly_cond[1][0:13]
-        s4 = "" + (str(hrly_period_local[2].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[2])).rjust(3," ") + " C  " + hrly_cond[2][0:13]
-        s5 = "" + (str(hrly_period_local[3].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[3])).rjust(3," ") + " C  " + hrly_cond[3][0:13]
-        s6 = "" + (str(hrly_period_local[4].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[4])).rjust(3," ") + " C  " + hrly_cond[4][0:13]
-        s7 = "" + (str(hrly_period_local[5].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[5])).rjust(3," ") + " C  " + hrly_cond[5][0:13]
-        s8 = "" + (str(hrly_period_local[6].strftime("%-I:%M %p"))).rjust(8," ") + " " + str(local_tz) + "  " + (str(hrly_temp[6])).rjust(3," ") + " C  " + hrly_cond[6][0:13]
+        hourly_lines = []
+        for index in range(7):
+            if index < len(hrly_period_local) and hrly_period_local[index] is not None:
+                period_text = local_clock_hour(hrly_period_local[index])
+                line = "" + period_text.rjust(8," ") + " " + str(local_tz) + "  " + str(hrly_temp[index]).rjust(3," ") + " C  " + hrly_cond[index][0:13]
+            else:
+                line = ""
+            hourly_lines.append(line)
+        s2, s3, s4, s5, s6, s7, s8 = hourly_lines
     
     elif (PageNum == 10):
 
@@ -425,13 +427,18 @@ def weather_page(PageColour, PageNum):
         # preciptation page
         debug_msg(("WEATHER_PAGE-display page " + str(PageNum)),2)        
     
-        wpg_precip = (str(ec_en_wpg.conditions["pop"]["value"]) + " %") if ec_en_wpg.conditions["pop"] and ec_en_wpg.conditions["pop"]["value"] != None else "NIL"
-        brn_precip = (str(ec_en_brn.conditions["pop"]["value"]) + " %") if ec_en_brn.conditions["pop"] and ec_en_brn.conditions["pop"]["value"] != None else "NIL"
-        tps_precip = (str(ec_en_tps.conditions["pop"]["value"]) + " %") if ec_en_tps.conditions["pop"] and ec_en_tps.conditions["pop"]["value"] != None else "NIL"
-        fln_precip = (str(ec_en_fln.conditions["pop"]["value"]) + " %") if ec_en_fln.conditions["pop"] and ec_en_fln.conditions["pop"]["value"] != None else "NIL"
-        thm_precip = (str(ec_en_thm.conditions["pop"]["value"]) + " %") if ec_en_thm.conditions["pop"] and ec_en_thm.conditions["pop"]["value"] != None else "NIL"
-        chu_precip = (str(ec_en_chu.conditions["pop"]["value"]) + " %") if ec_en_chu.conditions["pop"] and ec_en_chu.conditions["pop"]["value"] != None else "NIL"
-        yest_precip = (str(ec_en_wpg.conditions["precip_yesterday"]["value"]) + " MM") if ec_en_wpg.conditions["precip_yesterday"] and ec_en_wpg.conditions["precip_yesterday"]["value"] != None else "0.0 MM"
+        def precip_text(weather):
+            value = weather_value(weather, "pop")
+            return str(value) + " %" if value != "" else "NIL"
+
+        wpg_precip = precip_text(ec_en_wpg)
+        brn_precip = precip_text(ec_en_brn)
+        tps_precip = precip_text(ec_en_tps)
+        fln_precip = precip_text(ec_en_fln)
+        thm_precip = precip_text(ec_en_thm)
+        chu_precip = precip_text(ec_en_chu)
+        yest_value = weather_value(ec_en_wpg, "precip_yesterday")
+        yest_precip = str(yest_value) + " MM" if yest_value != "" else "0.0 MM"
     
         # create 8 lines of text   
         s1 = ("MANITOBA PRECIPITATION FORECAST").center(35," ")
@@ -463,19 +470,49 @@ def weather_page(PageColour, PageNum):
 
     # create the canvas for middle page text
 
-    weather = Canvas(root, height=310, width=720, bg=PageColour)
-    weather.place(x=0, y=85)
-    weather.config(highlightbackground=PageColour)
-    
-    # place the 8 lines of text
-    weather.create_text(80, 17, anchor='nw', text=s1, font=('VCR OSD Mono', 21, "bold"), fill="white")
-    weather.create_text(80, 60, anchor='nw', text=s2, font=('VCR OSD Mono', 21,), fill="white")
-    weather.create_text(80, 95, anchor='nw', text=s3, font=('VCR OSD Mono', 21,), fill="white")
-    weather.create_text(80, 130, anchor='nw', text=s4, font=('VCR OSD Mono', 21,), fill="white")
-    weather.create_text(80, 165, anchor='nw', text=s5, font=('VCR OSD Mono', 21,), fill="white")
-    weather.create_text(80, 200, anchor='nw', text=s6, font=('VCR OSD Mono', 21,), fill="white")
-    weather.create_text(80, 235, anchor='nw', text=s7, font=('VCR OSD Mono', 21,), fill="white") 
-    weather.create_text(80, 270, anchor='nw', text=s8, font=('VCR OSD Mono', 21,), fill="white") 
+    weather = next(
+        (widget for widget in root.winfo_children()
+         if isinstance(widget, Canvas) and getattr(widget, "_weather_canvas", False)),
+        None,
+    )
+    if weather is None:
+        screen_width = root.winfo_screenwidth()
+        screen_height = root.winfo_screenheight()
+        middle_height = screen_height - 2 * BAND_HEIGHT
+        weather = Canvas(root, height=middle_height, width=screen_width, bg=PageColour,
+                         highlightthickness=0)
+        weather._weather_canvas = True
+        weather.place(x=0, y=BAND_HEIGHT)
+        line_height = middle_height / 8
+        weather_font = fit_font(DISPLAY_FONT_FAMILY, "M" * 35,
+                                screen_width * 0.84, line_height * 0.9)
+        weather_heading_font = fit_font(DISPLAY_FONT_FAMILY, "M" * 35,
+                                        screen_width * 0.84, line_height * 0.9,
+                                        weight="bold")
+        weather._weather_text_items = []
+        for index in range(8):
+            font = weather_heading_font if index == 0 else weather_font
+            text_x = (screen_width - font.measure("M" * 35)) / 2
+            item = weather.create_text(text_x, (index + 0.5) * line_height,
+                                       anchor="w", text="", font=font, fill="white")
+            weather._weather_text_items.append(item)
+        weather._weather_fonts = (weather_font, weather_heading_font)
+        weather._overflow_fonts = []
+    else:
+        weather.configure(bg=PageColour, highlightbackground=PageColour)
+
+    overflow_fonts = []
+    for index, (item, text) in enumerate(zip(weather._weather_text_items, (s1, s2, s3, s4, s5, s6, s7, s8))):
+        text = text.replace("\n", "").ljust(35)
+        font = weather._weather_fonts[1 if index == 0 else 0]
+        if font.measure(text) > SCREEN_WIDTH * 0.84:
+            font = fit_font(DISPLAY_FONT_FAMILY, text, SCREEN_WIDTH * 0.84,
+                            font.metrics("linespace"), weight=font.cget("weight"))
+            overflow_fonts.append(font)
+        _, y = weather.coords(item)
+        weather.coords(item, (SCREEN_WIDTH - font.measure(text)) / 2, y)
+        weather.itemconfigure(item, text=text, font=font)
+    weather._overflow_fonts = overflow_fonts
     
     # Toggle Page Colour between Red & Blue
     if (PageColour == "#00006D"): # blue
@@ -493,149 +530,107 @@ def weather_page(PageColour, PageNum):
 
 # DEF update weather for all cities
 def weather_update(group):
+    global real_forecast_time, real_forecast_date
 
-        global real_forecast_time
-        global real_forecast_date
-        global real_forecast_month
-        global real_forecaste_year
+    groups = {
+        1: [ec_en_wpg, ec_en_brn, ec_en_thm, ec_en_tps, ec_en_fln, ec_en_chu, ec_en_ken, ec_en_tby],
+        2: [ec_en_vic, ec_en_van, ec_en_edm, ec_en_cal, ec_en_ssk, ec_en_reg, ec_en_wht],
+        3: [ec_en_tor, ec_en_otw, ec_en_qbc, ec_en_mtl, ec_en_frd, ec_en_hal, ec_en_stj],
+    }
 
-        # used to calculate update time
-        t1 = datetime.datetime.now().timestamp() # record current timestamp
-        timechk = t1 - updt_tstp[group] # compare timestamp vs last update time -- not used for group 0 (initialize mode)
-        
-        if (timechk  > 1800) or (group == 0): #check if 30min has elapsed since last group update, but always allow group 0 updates (initial refresh)
-            # update weather for cities, depending on group number requested. 0 == initial refresh on launch
-            if (group == 0 or group == 1):
-                asyncio.run(ec_en_wpg.update())
-                asyncio.run(ec_en_brn.update()) 
-                asyncio.run(ec_en_thm.update()) 
-                asyncio.run(ec_en_tps.update()) 
-                asyncio.run(ec_en_fln.update()) 
-                asyncio.run(ec_en_chu.update()) 
-                asyncio.run(ec_en_ken.update()) 
-                asyncio.run(ec_en_tby.update())
-                real_forecast_time = time.strftime("%-I %p") # this is used as the forecast time when showing the weather. for some reason the dictionary was always reporting 22:00 for forecast time
-                if real_forecast_time == "12 PM": 
-                    real_forecast_time = "NOON" # just to add some fun
-                real_forecast_date = datetime.datetime.now().strftime("%a %b %d/%Y")# this is used as the forecast time when showing the weather. dictionary from env_canada reports weird (GMT maybe?)
-                    
-                if group == 0:
-                    updt_tstp[1] = datetime.datetime.now().timestamp() # record timestamp to update
-                    updt_tstp[2] = datetime.datetime.now().timestamp() # record timestamp to update
-                    updt_tstp[3] = datetime.datetime.now().timestamp() # record timestamp to update
-                else:
-                    updt_tstp[group] = datetime.datetime.now().timestamp() # record timestamp to update
-                
-            if (group == 0 or group == 2):
-                asyncio.run(ec_en_vic.update()) 
-                asyncio.run(ec_en_van.update()) 
-                asyncio.run(ec_en_edm.update()) 
-                asyncio.run(ec_en_cal.update()) 
-                asyncio.run(ec_en_ssk.update()) 
-                asyncio.run(ec_en_reg.update()) 
-                asyncio.run(ec_en_wht.update()) 
-                real_forecast_date = datetime.datetime.now().strftime("%a %b %d/%Y")# this is used as the forecast time when showing the weather. dictionary from env_canada reports weird (GMT maybe?)
-                if group == 0:
-                    updt_tstp[1] = datetime.datetime.now().timestamp() # record timestamp to update
-                    updt_tstp[2] = datetime.datetime.now().timestamp() # record timestamp to update
-                    updt_tstp[3] = datetime.datetime.now().timestamp() # record timestamp to update
-                else:
-                    updt_tstp[group] = datetime.datetime.now().timestamp() # record timestamp to update
-        
-            if (group == 0 or group == 3):
-                asyncio.run(ec_en_tor.update()) 
-                asyncio.run(ec_en_otw.update()) 
-                asyncio.run(ec_en_qbc.update()) 
-                asyncio.run(ec_en_mtl.update()) 
-                asyncio.run(ec_en_frd.update()) 
-                asyncio.run(ec_en_hal.update()) 
-                asyncio.run(ec_en_stj.update()) 
-                real_forecast_date = datetime.datetime.now().strftime("%a %b %d/%Y")# this is used as the forecast time when showing the weather. dictionary from env_canada reports weird (GMT maybe?)
-                if group == 0:
-                    updt_tstp[1] = datetime.datetime.now().timestamp() # record timestamp to update
-                    updt_tstp[2] = datetime.datetime.now().timestamp() # record timestamp to update
-                    updt_tstp[3] = datetime.datetime.now().timestamp() # record timestamp to update
-                else:
-                    updt_tstp[group] = datetime.datetime.now().timestamp() # record timestamp to update
+    t1 = datetime.datetime.now().timestamp()
+    timechk = t1 - updt_tstp[group]
+    if timechk <= 1800 and group != 0:
+        debug_msg(("WEATHER_UPDATE-weather group " + str(group) + " not updated. only ~" + str(round(timechk//60)) + " minutes elapsed out of required 30"), 1)
+        return
 
-            # calculate time it took to update
-            t = datetime.datetime.now().timestamp() - t1 # used to report how long update took for debug print lines
-            debug_msg(("WEATHER_UPDATE-weather group " + str(group) + " updated in " + str(round(t,2)) + " seconds"),1)
-        else:
-            debug_msg(("WEATHER_UPDATE-weather group " + str(group) + " not updated. only ~" + str(round(timechk//60)) + " minutes elapsed out of required 30"),1)
+    selected_groups = range(1, 4) if group == 0 else [group]
+    stations = [station for selected in selected_groups for station in groups[selected]]
+
+    async def update_stations():
+        results = await asyncio.gather(*(station.update() for station in stations), return_exceptions=True)
+        for station, result in zip(stations, results):
+            if isinstance(result, Exception):
+                debug_msg(("WEATHER_UPDATE-station update failed: " + repr(result)), 1)
+
+    try:
+        asyncio.run(update_stations())
+    except RuntimeError as exc:
+        debug_msg(("WEATHER_UPDATE-update failed: " + str(exc)), 1)
+
+    for selected in selected_groups:
+        updt_tstp[selected] = datetime.datetime.now().timestamp()
+
+    now = datetime.datetime.now()
+    real_forecast_time = now.strftime("%I %p").lstrip("0")
+    if real_forecast_time == "12 PM":
+        real_forecast_time = "NOON"
+    real_forecast_date = now.strftime("%a %b %d/%Y")
+    t = datetime.datetime.now().timestamp() - t1
+    debug_msg(("WEATHER_UPDATE-weather group " + str(group) + " updated in " + str(round(t,2)) + " seconds"), 1)
 
 # DEF bottom marquee scrolling text
 def bottom_marquee(grouptotal):
-
     group = 1
-
-    # scrolling text canvas
-    marquee = Canvas(root, height=120, width=580, bg="green")
-    marquee.config(highlightbackground="green")
-    marquee.place(x=80, y=400)
-
-    # read in RSS data and prepare it
-    width = 35
-    pad = ""
-    for r in range(width): #create an empty string of 35 characters
-        pad = pad + " " 
-
     url = "https://winnipeg.ctvnews.ca/rss/winnipeg"
-    wpg = feedparser.parse(url)
-    debug_msg("BOTTOM_MARQUEE-RSS feed refreshed",1)
+    pad = " " * 35
+    screen_width = root.winfo_screenwidth()
+    screen_height = root.winfo_screenheight()
+    scale = min(screen_width / 720, screen_height / 480)
+    marquee_height = BAND_HEIGHT
+    marquee_y = screen_height - marquee_height
+    marquee_width = screen_width
+    marquee = Canvas(root, height=marquee_height, width=marquee_width, bg="green",
+                     highlightthickness=0)
+    marquee.place(x=0, y=marquee_y)
+    marquee_font_size = max(12, round(25 * scale))
+    marquee_inset = round(80 * screen_width / 720)
 
-    # Add first entry to string without padding
-    wpg_desc = pad + wpg.entries[0]["description"]
-    
-    # Append all other RSS entry descriptions, with 35 character padding in between
-    for n in range(len(wpg.entries)):
-        if (n == 0) or ((len(wpg_desc + pad + wpg.entries[n]["description"]) * 24) >= 31000): # avoid duplicate first entry / check if string will be max pixels allowed
-            n = n + 1
-        else:
-            wpg_desc = wpg_desc + pad + wpg.entries[n]["description"]
-    
-    # convert to upper case
-    mrq_msg = wpg_desc.upper()
+    state = {"message": pad, "pixels": 730, "position": 1}
 
-    # use the length of the news feeds to determine the total pixels in the scrolling section
-    marquee_length = len(mrq_msg)
-    pixels = marquee_length * 24 # roughly 24px per char
+    def refresh_feed():
+        nonlocal state
+        try:
+            feed = feedparser.parse(url)
+            descriptions = []
+            for entry in getattr(feed, "entries", [])[:20]:
+                description = str(entry.get("description", "")).strip()
+                if description:
+                    descriptions.append(description)
+            mrq_msg = pad + (pad.join(descriptions) if descriptions else "WINNIPEG NEWS UNAVAILABLE")
+            mrq_msg = mrq_msg.upper()
+            state["message"] = pad + mrq_msg + pad
+            state["pixels"] = max(730, round(len(state["message"]) * 24 * scale))
+            state["position"] = 1
+            marquee.delete("all")
+            marquee.create_text(marquee_inset, marquee_height // 2, anchor="w",
+                                text=state["message"],
+                                font=(DISPLAY_FONT_FAMILY, marquee_font_size),
+                                fill="white")
+            marquee._marquee_text = marquee.find_all()[-1]
+            debug_msg("BOTTOM_MARQUEE-RSS feed refreshed", 1)
+        except Exception as exc:
+            debug_msg("BOTTOM_MARQUEE-RSS feed error: " + str(exc), 1)
 
-    # setup scrolling text
-    text = marquee.create_text(1, 2, anchor='nw', text=pad + mrq_msg + pad, font=('VCR OSD Mono', 25,), fill="white")
+    def scroll():
+        nonlocal group
+        marquee.move(marquee._marquee_text, -1, 0)
+        state["position"] += 1
+        if state["position"] >= state["pixels"]:
+            marquee.move(marquee._marquee_text, state["position"], 0)
+            state["position"] = 1
+            refresh_feed()
+            debug_msg("BOTTOM_MARQUEE-launching weather update", 1)
+            try:
+                weather_update(group)
+                debug_msg("BOTTOM_MARQUEE-weather info refreshed", 1)
+            except Exception as exc:
+                debug_msg("BOTTOM_MARQUEE-ENV_CANADA_ERROR: " + str(exc), 1)
+            group = group + 1 if group < grouptotal else 1
+        root.after(10, scroll)
 
-    restart_marquee = True # 
-    while restart_marquee:
-        restart_marquee = False
-        debug_msg("BOTTOM_MARQUEE-starting RSS display",1)
-        for p in range(pixels+730):
-            marquee.move(text, -1, 0) #shift the canvas to the left by 1 pixel
-            marquee.update()
-            time.sleep(0.002) # scroll every 2ms
-            if (p == pixels+729): # once the canvas has finished scrolling
-                restart_marquee = True
-                marquee.move(text, pixels+729, 0) # reset the location
-                if (group <= grouptotal):
-                    debug_msg("BOTTOM_MARQUEE-launching weather update",1)
-                    try:
-                        weather_update(group) # update weather information between RSS scrolls
-                        debug_msg("BOTTOM_MARQUEE-weather info refreshed",1)
-                        group = group + 1
-                    except:
-                        debug_msg("BOTTOM_MARQUEE-ENV_CANADA_ERROR! weather info NOT refreshed",1)
-                else:
-                    debug_msg("BOTTOM_MARQUEE-launching weather update",1)
-                    group = 1
-                    try:
-                        weather_update(group) # update weather information between RSS scrolls
-                        debug_msg("BOTTOM_MARQUEE-weather info refreshed",1)
-                        group = group + 1
-                    except:
-                        debug_msg("BOTTOM_MARQUEE-ENV_CANADA_ERROR! weather info NOT refreshed",1)
-                    
-                p = 0 # keep the for loop from ending
-                wpg = feedparser.parse(url)
-                debug_msg("BOTTOM_MARQUEE-RSS feed refreshed",1)
+    refresh_feed()
+    root.after(10, scroll)
 
 # DEF generate playlist from folder
 def playlist_generator(musicpath):
@@ -645,6 +640,9 @@ def playlist_generator(musicpath):
     # names in the given directory 
 
     debug_msg("PLAYLIST_GENERATOR-searching for music files...",1)
+    if not os.path.isdir(musicpath):
+        debug_msg("PLAYLIST_GENERATOR-music directory not found: " + musicpath,1)
+        return []
     filelist = os.listdir(musicpath)
     allFiles = list()
     # Iterate over all the entries    
@@ -664,15 +662,21 @@ def music_player(songNumber, playlist, musicpath):
 
     # make sure musicpath ONLY contains playable mp3 files. this does not check if files are valid and will crash if it tries to play something else
 
-    if ((pygame.mixer.music.get_busy() == False) and (songNumber < len(playlist))):
+    if not playlist:
+        debug_msg("MUSIC_PLAYER-no playable music files found",1)
+    elif ((pygame.mixer.music.get_busy() == False) and (songNumber < len(playlist))):
         debug_msg(("MUSIC_PLAYER-playing song " + playlist[songNumber]),1)
-        pygame.mixer.music.load(playlist[songNumber])
-        pygame.mixer.music.play(loops = 0)
-        songNumber = songNumber + 1
+        try:
+            pygame.mixer.music.load(playlist[songNumber])
+            pygame.mixer.music.play(loops = 0)
+            songNumber = songNumber + 1
+        except pygame.error as exc:
+            debug_msg("MUSIC_PLAYER-unable to play song: " + str(exc),1)
+            songNumber = songNumber + 1
     elif ((pygame.mixer.music.get_busy() == False) and (songNumber >= len(playlist))):
         debug_msg("MUSIC_PLAYER-playlist complete,re-shuffling... ",1)
         songNumber = 0
-        random.shuffle(playlist)   
+        random.shuffle(playlist)
 
     root.after(2000, music_player, songNumber, playlist, musicpath) # re-run every 2sec from program launch
 
@@ -741,32 +745,83 @@ def debug_msg(message, priority):
     if ((debugmode > 0) and (priority <= debugmode)):
         print(timestr + prog + "." + ver + "." + message)
 
+
+def weather_value(weather, section, default=""):
+    try:
+        item = weather.conditions.get(section)
+        if not isinstance(item, dict):
+            return default
+        value = item.get("value")
+        return default if value is None else value
+    except (AttributeError, KeyError, TypeError):
+        return default
+
+
+def local_clock_hour(dt):
+    return dt.strftime("%I:%M %p").lstrip("0")
+
+
+def resolve_display_font():
+    try:
+        return DISPLAY_FONT if DISPLAY_FONT in tkfont.families(root) else "TkFixedFont"
+    except TclError:
+        return "TkFixedFont"
+
+
+def resolve_clock_font():
+    try:
+        return CLOCK_FONT if CLOCK_FONT in tkfont.families(root) else "TkFixedFont"
+    except TclError:
+        return "TkFixedFont"
+
+
+def fit_font(family, sample, max_width, max_height, weight="normal"):
+    font = tkfont.Font(root=root, family=family, size=-max(1, int(max_height)),
+                       weight=weight)
+    while (font.measure(sample) > max_width or font.metrics("linespace") > max_height) and abs(font.cget("size")) > 1:
+        font.configure(size=font.cget("size") + 1)
+    return font
+
 # ROOT main stuff
 
 # setup root
 root = Tk()
 root.attributes('-fullscreen',True)
-root.geometry("720x480") # this must be 720x480 for a proper filled out screen on composite output. 640x480 will have black bar on RH side. use 720x576 for PAL.
 root.config(cursor="none", bg="green")
 root.wm_title("wpg-weatherchan")
+DISPLAY_FONT_FAMILY = resolve_display_font()
+CLOCK_FONT_FAMILY = resolve_clock_font()
+SCREEN_WIDTH = root.winfo_screenwidth()
+SCREEN_HEIGHT = root.winfo_screenheight()
+BAND_HEIGHT = max(1, round(SCREEN_HEIGHT * 205 / 960))
+header = Frame(root, height=BAND_HEIGHT, width=SCREEN_WIDTH, bg="green")
+header.place(x=0, y=0)
 
-# Clock - Top RIGHT
-# this got complicated due to the new font (7-Segment Normal), which doesn't have proper colon(:) char, 
-# so I've removed the colon from the time string and added them on top using VCR OSD Mono
-debug_msg("ROOT-placing clock",1)
-timeText = Label(root, text="", font=("7-Segment Normal", 22), fg="white", bg="green")
-timeText.place(x=403, y=40)
-timeColon1 = Label(root, text=":", font=("VCR OSD Mono", 32), fg="white", bg="green")
-timeColon1.place(x=465, y=36)
-timeColon2 = Label(root, text=":", font=("VCR OSD Mono", 32), fg="white", bg="green")
-timeColon2.place(x=560, y=36)
+# Keep the title and clock within separate regions of the header.
+header_inset = round(SCREEN_WIDTH * 0.09)
+title_font = fit_font(DISPLAY_FONT_FAMILY, "ENVIRONMENT CANADA",
+                      SCREEN_WIDTH * 0.46, BAND_HEIGHT * 0.55, weight="bold")
+Title = Label(header, text="ENVIRONMENT CANADA", font=title_font, fg="white",
+              bg="green", padx=0, pady=0, borderwidth=0)
+Title.place(x=header_inset, rely=0.5, anchor="w")
+
+clock_font = fit_font(CLOCK_FONT_FAMILY, "88" * 3, SCREEN_WIDTH * 0.30,
+                      BAND_HEIGHT * 0.65)
+colon_font = fit_font(DISPLAY_FONT_FAMILY, "::", SCREEN_WIDTH * 0.05,
+                      clock_font.metrics("linespace") * 0.9)
+clock_frame = Frame(header, bg="green")
+clock_frame.place(x=SCREEN_WIDTH - header_inset, rely=0.5, anchor="e")
+clock_digits = []
+for index in range(3):
+    if index:
+        Label(clock_frame, text=":", font=colon_font, fg="white", bg="green",
+              padx=0, pady=0, borderwidth=0).pack(side="left")
+    digits = Label(clock_frame, text="88", font=clock_font, fg="white", bg="green",
+                   padx=0, pady=0, borderwidth=0)
+    digits.pack(side="left")
+    clock_digits.append(digits)
 debug_msg("ROOT-launching clock updater",1)
 clock()
-
-# Title - Top LEFT
-debug_msg("ROOT-placing Title Text",1)
-Title = Label(root, text="ENVIRONMENT CANADA", font=("VCR OSD Mono", 22, "bold"), fg="white", bg="green")
-Title.place(x=80, y=40)
 
 # use ECWeather to gather weather data, station_id is from the csv file provided with ECDada -- homepage: https://github.com/michaeldavie/env_canada
 
@@ -814,21 +869,25 @@ weather_update(0) # update all cities
 
 # Middle Section (Cycling weather pages, every 30sec)
 debug_msg("ROOT-launching weather_page",1)
-PageColour = "00006D" # blue
+PageColour = "#00006D" # blue
 PageNum = 1
 weather_page(PageColour, PageNum)
 
 # Generate background music playlist
 debug_msg("ROOT-launching playlist generator",1)
-musicpath = "/home/probnot/WeatherPi/music" # must show full path
+musicpath = os.environ.get("WPG_WEATHER_MUSIC", os.path.join(os.path.dirname(os.path.abspath(__file__)), "music"))
 playlist = playlist_generator(musicpath) # generate playlist array
 random.shuffle(playlist) # shuffle playlist
+playlist = [path for path in playlist if os.path.splitext(path)[1].lower() in (".mp3", ".ogg", ".wav", ".flac")]
 
 # Play background music on shuffle using pygame
 debug_msg("ROOT-launching background music",1)
-songNumber = 1
-pygame.mixer.init()
-music_player(songNumber, playlist, musicpath)
+songNumber = 0
+try:
+    pygame.mixer.init()
+    music_player(songNumber, playlist, musicpath)
+except pygame.error as exc:
+    debug_msg("MUSIC_PLAYER-mixer unavailable: " + str(exc),1)
 
 # Bottom Scrolling Text (City of Winnipeg RSS Feed)
 debug_msg("ROOT-launching bottom_marquee",1)
