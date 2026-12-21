@@ -25,7 +25,7 @@ import html
 
 prog = "wpg-weather"
 ver = "2.0.9"
-DISPLAY_FONT = "Star3"
+DISPLAY_FONTS = ("Star3", "VCR OSD Mono")  # first installed one wins
 CLOCK_FONT = "7-Segment Normal"
 WINNIPEG_TIMEZONE = ZoneInfo("America/Winnipeg")
 WINNIPEG_CLIMATE_STATION = "5023227"
@@ -896,9 +896,10 @@ def short_timezone(dt):
 
 def resolve_display_font():
     try:
-        return DISPLAY_FONT if DISPLAY_FONT in tkfont.families(root) else "TkFixedFont"
+        installed = {name.lower() for name in tkfont.families(root)}
     except TclError:
         return "TkFixedFont"
+    return next((name for name in DISPLAY_FONTS if name.lower() in installed), "TkFixedFont")
 
 
 def resolve_clock_font():
