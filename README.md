@@ -8,8 +8,14 @@ This creates the old-school looking weather channel that was common on Winnipeg 
 
 This was written in Python 3.x
 
+Install the dependencies with `python -m pip install -r requirements.txt`.
+
 This uses 'ECData' from env_canada to get the weather data from Environment Canada. It can be found here: (https://github.com/michaeldavie/env_canada). 
 It also uses the fonts VCR OSD Mono (https://www.dafont.com/vcr-osd-mono.font) and 7-Segment Normal (https://blogfonts.com/7-segment-normal.font).
+
+Yesterday's high, low, and precipitation come from Environment Canada's daily
+historical observations for Winnipeg airport. The date is based on Winnipeg
+local time. Values display as `--` until the observations are available.
 
 It was tested on a Raspberry Pi 3 running Raspberry Pi OS (full w/desktop). I recommend the model 3 or higher. Because it uses tkinter, it must be launched from the GUI in raspbian. I recommend disabling screenblank, and turning on overscan for best results.
 

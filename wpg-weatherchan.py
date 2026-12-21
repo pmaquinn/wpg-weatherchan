@@ -6,18 +6,35 @@ from tkinter import font as tkfont
 import time
 import datetime
 import asyncio
+import sys
 import textwrap
-from env_canada import ECWeather
+from zoneinfo import ZoneInfo
+
+if sys.version_info < (3, 11):
+    raise SystemExit("Python 3.11+ is required by the current env_canada release (running "
+                     + sys.version.split()[0] + "). Use the project's environment: "
+                     ".venv\\Scripts\\python.exe wpg-weatherchan.py")
+
+from env_canada import ECHistorical, ECWeather
 import feedparser
 import pygame
 import random
 import os
 import re
+import html
 
 prog = "wpg-weather"
 ver = "2.0.9"
 DISPLAY_FONT = "Star3"
 CLOCK_FONT = "7-Segment Normal"
+WINNIPEG_TIMEZONE = ZoneInfo("America/Winnipeg")
+WINNIPEG_CLIMATE_STATION = "5023227"
+WEATHER_RETRY_SECONDS = 120
+WEATHER_RETRY_LIMIT = 8
+HOURLY_UPDATE_DELAY_MS = 2000
+MARQUEE_STEP = 1.75  # pixels per 10 ms tick (was 1)
+yesterday_observation_date = None
+yesterday_observations = {}
 # 2.0.9 [2024-02-11]
 # - Fixed bug that has old blue colour upon launch (line 817), also changed blue to 0x00006D as noted in 2.0.8 but missed
 # - Updated RSS section -- old code assumed at least 8 entries. new code is flexible up to max pixel size, also fixed it so it actually refreshes
@@ -228,15 +245,10 @@ def weather_page(PageColour, PageNum):
         temp_high = str(ec_en_wpg.conditions["high_temp"]["value"])
         temp_low = str(ec_en_wpg.conditions["low_temp"]["value"])
        
-        if ("value" in ec_en_wpg.conditions["high_temp_yesterday"] and ec_en_wpg.conditions["high_temp_yesterday"]["value"] != None):    
-            temp_yest_high =str(round(ec_en_wpg.conditions["high_temp_yesterday"]["value"]))
-        else:
-            temp_yest_high = ""
-        
-        if ("value" in ec_en_wpg.conditions["low_temp_yesterday"] and ec_en_wpg.conditions["low_temp_yesterday"]["value"] != None):    
-            temp_yest_low =str(round(ec_en_wpg.conditions["low_temp_yesterday"]["value"]))
-        else:
-            temp_yest_low = ""       
+        yest_high = yesterday_value("maxtemp")
+        yest_low = yesterday_value("mintemp")
+        temp_yest_high = str(round(yest_high)) if yest_high is not None else "--"
+        temp_yest_low = str(round(yest_low)) if yest_low is not None else "--"
         
         temp_norm_high =str(ec_en_wpg.conditions["normal_high"]["value"])
         temp_norm_low =str(ec_en_wpg.conditions["normal_low"]["value"])      
@@ -389,33 +401,27 @@ def weather_page(PageColour, PageNum):
         # hourly forecast
         debug_msg(("WEATHER_PAGE-display page " + str(PageNum)),2)
  
-        # get local timezone to show on screen
-        local_tz = datetime.datetime.now(datetime.timezone.utc).astimezone().tzinfo
- 
         # convert hourly forecast data in 2 hour intervals to lists
         hourly = ec_en_wpg.hourly_forecasts
         selected = [hourly[index] for index in range(0, min(len(hourly), 13), 2)]
         hrly_period = [item.get("period") for item in selected]
-        hrly_temp = [item.get("temperature", "--") for item in selected]
-        hrly_cond = [str(item.get("condition", "")) for item in selected]
+        hrly_temp = [item.get("temperature") for item in selected]
+        hrly_cond = [str(item.get("condition") or "") for item in selected]
         
         # convert period to local time
         hrly_period_local = [x.astimezone() if hasattr(x, "astimezone") else None for x in hrly_period]
 
-        # convert conditions to upper caps
-        # hrly_cond_cap = list(map(str.upper, hrly_cond))
-        
-        for i in range(len(hrly_cond)):
-            hrly_cond[i] = word_short(hrly_cond[i],13)
-            
-        
         # create 8 lines of text           
         s1 = ("WINNIPEG HOURLY FORECAST").center(35," ")
         hourly_lines = []
         for index in range(7):
             if index < len(hrly_period_local) and hrly_period_local[index] is not None:
-                period_text = local_clock_hour(hrly_period_local[index])
-                line = "" + period_text.rjust(8," ") + " " + str(local_tz) + "  " + str(hrly_temp[index]).rjust(3," ") + " C  " + hrly_cond[index][0:13]
+                period = hrly_period_local[index]
+                period_text = local_clock_hour(period)
+                temperature = hrly_temp[index] if hrly_temp[index] is not None else "--"
+                condition = word_short(hrly_cond[index], 12)[:13]
+                line = (period_text.rjust(8) +
+                        str(temperature).rjust(3) + " C " + condition.ljust(13)).center(35)
             else:
                 line = ""
             hourly_lines.append(line)
@@ -437,8 +443,8 @@ def weather_page(PageColour, PageNum):
         fln_precip = precip_text(ec_en_fln)
         thm_precip = precip_text(ec_en_thm)
         chu_precip = precip_text(ec_en_chu)
-        yest_value = weather_value(ec_en_wpg, "precip_yesterday")
-        yest_precip = str(yest_value) + " MM" if yest_value != "" else "0.0 MM"
+        yest_value = yesterday_value("totalprecipitation")
+        yest_precip = str(yest_value) + " MM" if yest_value is not None else "-- MM"
     
         # create 8 lines of text   
         s1 = ("MANITOBA PRECIPITATION FORECAST").center(35," ")
@@ -457,16 +463,21 @@ def weather_page(PageColour, PageNum):
         # to disable this page, set PageTotal to 10
         debug_msg(("WEATHER_PAGE-display page " + str(PageNum)),2)         
       
-        # create 8 lines of text
-
         s1 = "==========CHANNEL LISTING=========="
-        s2 = "  2 SIMPSNS  13.1 CITY    50 SECUR"    
-        s3 = "3.1 CBC FR.    14 90sTV   54 COMEDY" 
-        s4 = "  6 60s/70s    16 TOONS   61 MUSIC"         
-        s5 = "6.1 CBC        22 GLOBAL  64 WEATHR"
-        s6 = "7.1 CTV        24 80sTV"
-        s7 = "9.1 GLOBAL   35.1 FAITH"
-        s8 = " 10 CBC        45 CHROMECAST" 
+        channel_rows = (
+            (("2", "SIMPSNS"), ("13.1", "CITY"), ("50", "SECUR")),
+            (("3.1", "CBC FR."), ("14", "90sTV"), ("54", "COMEDY")),
+            (("6", "60s/70s"), ("16", "TOONS"), ("61", "MUSIC")),
+            (("6.1", "CBC"), ("22", "GLOBAL"), ("64", "WEATHR")),
+            (("7.1", "CTV"), ("24", "80sTV")),
+            (("9.1", "GLOBAL"), ("35.1", "FAITH")),
+            (("10", "CBC"), ("45", "CHROMECAST")),
+        )
+        channel_lines = [
+            "".join(f"{number:>4} {name:<10}" for number, name in row).ljust(45)
+            for row in channel_rows
+        ]
+        s2, s3, s4, s5, s6, s7, s8 = channel_lines
 
     # create the canvas for middle page text
 
@@ -531,6 +542,7 @@ def weather_page(PageColour, PageNum):
 # DEF update weather for all cities
 def weather_update(group):
     global real_forecast_time, real_forecast_date
+    global yesterday_observation_date, yesterday_observations
 
     groups = {
         1: [ec_en_wpg, ec_en_brn, ec_en_thm, ec_en_tps, ec_en_fln, ec_en_chu, ec_en_ken, ec_en_tby],
@@ -546,17 +558,48 @@ def weather_update(group):
 
     selected_groups = range(1, 4) if group == 0 else [group]
     stations = [station for selected in selected_groups for station in groups[selected]]
+    historical_date = winnipeg_yesterday() if 1 in selected_groups else None
+    history = None
+    if historical_date is not None:
+        try:
+            history = ECHistorical(
+                station_id=WINNIPEG_CLIMATE_STATION,
+                year=historical_date.year,
+                month=historical_date.month,
+                day=historical_date.day,
+                timeframe=2,
+            )
+        except Exception as exc:
+            # older env_canada releases use a different ECHistorical API
+            yesterday_observation_date = historical_date
+            yesterday_observations = {}
+            debug_msg("WEATHER_UPDATE-yesterday's observations unavailable: " + repr(exc), 1)
 
     async def update_stations():
-        results = await asyncio.gather(*(station.update() for station in stations), return_exceptions=True)
-        for station, result in zip(stations, results):
-            if isinstance(result, Exception):
-                debug_msg(("WEATHER_UPDATE-station update failed: " + repr(result)), 1)
+        updates = [station.update() for station in stations]
+        if history is not None:
+            updates.append(history.update())
+        return await asyncio.gather(*updates, return_exceptions=True)
 
     try:
-        asyncio.run(update_stations())
+        results = asyncio.run(update_stations())
     except RuntimeError as exc:
         debug_msg(("WEATHER_UPDATE-update failed: " + str(exc)), 1)
+        return
+
+    for result in results[:len(stations)]:
+        if isinstance(result, Exception):
+            debug_msg(("WEATHER_UPDATE-station update failed: " + repr(result)), 1)
+
+    if history is not None:
+        yesterday_observation_date = historical_date
+        if isinstance(results[-1], Exception):
+            yesterday_observations = {}
+            debug_msg("WEATHER_UPDATE-yesterday's observations failed: " + repr(results[-1]), 1)
+        else:
+            yesterday_observations = history.station_data.get(str(historical_date), {})
+            if not yesterday_observations:
+                debug_msg("WEATHER_UPDATE-no observations available for " + str(historical_date), 1)
 
     for selected in selected_groups:
         updt_tstp[selected] = datetime.datetime.now().timestamp()
@@ -569,10 +612,56 @@ def weather_update(group):
     t = datetime.datetime.now().timestamp() - t1
     debug_msg(("WEATHER_UPDATE-weather group " + str(group) + " updated in " + str(round(t,2)) + " seconds"), 1)
 
+# DEF milliseconds until just after the next top of the hour
+def ms_until_next_hour(now):
+    next_hour = now.replace(minute=0, second=0, microsecond=0) + datetime.timedelta(hours=1)
+    return round((next_hour - now).total_seconds() * 1000) + HOURLY_UPDATE_DELAY_MS
+
+# DEF check that Winnipeg's observation is from the current hour
+def weather_is_current(now):
+    observed = weather_value(ec_en_wpg, "observationTime")
+    if not hasattr(observed, "astimezone"):
+        return False
+    # rounding to the nearest hour tolerates an update that starts a moment early
+    expected_hour = (now + datetime.timedelta(minutes=30)).replace(minute=0, second=0, microsecond=0)
+    return observed.astimezone() >= expected_hour.astimezone()
+
+# DEF update all weather on the hour; Environment Canada posts each hour's
+# observation a few minutes late, so retry until the new observation arrives
+def scheduled_weather_update(retries_left=WEATHER_RETRY_LIMIT):
+    now = datetime.datetime.now()
+    debug_msg("SCHEDULED_WEATHER_UPDATE-launching weather update", 1)
+    try:
+        weather_update(0)
+    except Exception as exc:
+        debug_msg("SCHEDULED_WEATHER_UPDATE-ENV_CANADA_ERROR: " + repr(exc), 1)
+    if retries_left > 0 and not weather_is_current(now):
+        debug_msg("SCHEDULED_WEATHER_UPDATE-current observation not available yet, retrying in "
+                  + str(WEATHER_RETRY_SECONDS) + " seconds", 1)
+        root.after(WEATHER_RETRY_SECONDS * 1000, scheduled_weather_update, retries_left - 1)
+        return
+    root.after(ms_until_next_hour(datetime.datetime.now()), scheduled_weather_update)
+
+# DEF strip HTML tags/entities from RSS text
+def plain_text(text):
+    text = html.unescape(re.sub(r"<[^>]+>", " ", str(text)))
+    return re.sub(r"\s+", " ", text).strip()
+
+# DEF split marquee text into short pieces; one huge canvas text item stops
+# rendering once it is scrolled past about 32,000 pixels on Windows
+def marquee_chunks(message, measure, max_chars=250):
+    chunks = []
+    offset = 0
+    for start in range(0, len(message), max_chars):
+        text = message[start:start + max_chars]
+        width = measure(text)
+        chunks.append((text, offset, width))
+        offset += width
+    return chunks
+
 # DEF bottom marquee scrolling text
-def bottom_marquee(grouptotal):
-    group = 1
-    url = "https://winnipeg.ctvnews.ca/rss/winnipeg"
+def bottom_marquee():
+    url = "https://www.cbc.ca/webfeed/rss/rss-canada-manitoba"
     pad = " " * 35
     screen_width = root.winfo_screenwidth()
     screen_height = root.winfo_screenheight()
@@ -584,49 +673,58 @@ def bottom_marquee(grouptotal):
                      highlightthickness=0)
     marquee.place(x=0, y=marquee_y)
     marquee_font_size = max(12, round(25 * scale))
+    marquee_font = tkfont.Font(root=root, family=DISPLAY_FONT_FAMILY, size=marquee_font_size)
     marquee_inset = round(80 * screen_width / 720)
 
-    state = {"message": pad, "pixels": 730, "position": 1}
+    state = {"message": pad, "pixels": 730, "position": 1, "chunks": []}
+
+    def place_chunks():
+        # only chunks inside the visible band are positioned, keeping coordinates small
+        for chunk in state["chunks"]:
+            x = round(marquee_inset + chunk["offset"] - state["position"])
+            visible = x + chunk["width"] > 0 and x < marquee_width
+            if visible:
+                marquee.coords(chunk["id"], x, marquee_height // 2)
+            if visible != chunk["visible"]:
+                marquee.itemconfigure(chunk["id"], state="normal" if visible else "hidden")
+                chunk["visible"] = visible
 
     def refresh_feed():
         nonlocal state
         try:
-            feed = feedparser.parse(url)
+            feed = feedparser.parse(url, agent="Mozilla/5.0 WpgWeatherChan/" + ver)
             descriptions = []
             for entry in getattr(feed, "entries", [])[:20]:
-                description = str(entry.get("description", "")).strip()
+                description = plain_text(entry.get("description", ""))
                 if description:
                     descriptions.append(description)
             mrq_msg = pad + (pad.join(descriptions) if descriptions else "WINNIPEG NEWS UNAVAILABLE")
             mrq_msg = mrq_msg.upper()
             state["message"] = pad + mrq_msg + pad
-            state["pixels"] = max(730, round(len(state["message"]) * 24 * scale))
-            state["position"] = 1
+            chunks = marquee_chunks(state["message"], marquee_font.measure)
             marquee.delete("all")
-            marquee.create_text(marquee_inset, marquee_height // 2, anchor="w",
-                                text=state["message"],
-                                font=(DISPLAY_FONT_FAMILY, marquee_font_size),
-                                fill="white")
-            marquee._marquee_text = marquee.find_all()[-1]
+            state["chunks"] = [
+                {"id": marquee.create_text(0, marquee_height // 2, anchor="w", text=text,
+                                           font=marquee_font, fill="white", state="hidden"),
+                 "offset": offset, "width": width, "visible": False}
+                for text, offset, width in chunks
+            ]
+            state["pixels"] = max(730, chunks[-1][1] + chunks[-1][2])
+            state["position"] = 1
+            place_chunks()
             debug_msg("BOTTOM_MARQUEE-RSS feed refreshed", 1)
         except Exception as exc:
             debug_msg("BOTTOM_MARQUEE-RSS feed error: " + str(exc), 1)
 
     def scroll():
-        nonlocal group
-        marquee.move(marquee._marquee_text, -1, 0)
-        state["position"] += 1
-        if state["position"] >= state["pixels"]:
-            marquee.move(marquee._marquee_text, state["position"], 0)
-            state["position"] = 1
-            refresh_feed()
-            debug_msg("BOTTOM_MARQUEE-launching weather update", 1)
-            try:
-                weather_update(group)
-                debug_msg("BOTTOM_MARQUEE-weather info refreshed", 1)
-            except Exception as exc:
-                debug_msg("BOTTOM_MARQUEE-ENV_CANADA_ERROR: " + str(exc), 1)
-            group = group + 1 if group < grouptotal else 1
+        try:
+            state["position"] += MARQUEE_STEP
+            place_chunks()
+            if state["position"] >= state["pixels"]:
+                state["position"] = 1
+                refresh_feed()
+        except Exception as exc:
+            debug_msg("BOTTOM_MARQUEE-scroll error: " + repr(exc), 1)
         root.after(10, scroll)
 
     refresh_feed()
@@ -700,8 +798,11 @@ def word_short(phrase, length):
         "WITH" : "W",
         "SHOWER" : "SHWR",
         "LIGHT" : "LT",
+        "LIGHTNING" : "LTNG",
         "HEAVY" : "HVY",
-        "BLOWING" : "BLWNG"
+        "BLOWING" : "BLWNG",
+        "PERIODS" : "PDS",
+        "FLURRIES" : "FLRYS"
     }
     
     phrase = phrase.upper() # convert to upper case for convenience and for later
@@ -711,8 +812,10 @@ def word_short(phrase, length):
         if phrase == "A MIX OF SUN AND CLOUD":  # just for this specific condition
             phrase = "SUN CLOUD MIX"
         
-        for key, value in dict.items():     # replace words using dictionary dict
-            phrase = (re.sub(key, value, phrase))  
+        for key, value in sorted(dict.items(), key=lambda item: len(item[0]), reverse=True):
+            phrase = re.sub(r"\b" + re.escape(key) + r"(S?)\b", value + r"\1", phrase)
+        if len(phrase) > length:
+            phrase = re.sub(r"\s+OF\s+", " ", phrase)
         
         debug_msg(("WORD_SHORT-phrase shortened to " + phrase),2)        
         return phrase
@@ -743,7 +846,23 @@ def debug_msg(message, priority):
         
     # print debug message based on debug mode
     if ((debugmode > 0) and (priority <= debugmode)):
-        print(timestr + prog + "." + ver + "." + message)
+        line = timestr + prog + "." + ver + "." + message
+        try:
+            print(line)
+        except UnicodeEncodeError:
+            # file names / feed text may contain characters the console encoding can't show
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+            print(line.encode(encoding, "backslashreplace").decode(encoding))
+
+
+def winnipeg_yesterday():
+    return datetime.datetime.now(WINNIPEG_TIMEZONE).date() - datetime.timedelta(days=1)
+
+
+def yesterday_value(name):
+    if yesterday_observation_date != winnipeg_yesterday():
+        return None
+    return yesterday_observations.get(name, {}).get("value")
 
 
 def weather_value(weather, section, default=""):
@@ -759,6 +878,14 @@ def weather_value(weather, section, default=""):
 
 def local_clock_hour(dt):
     return dt.strftime("%I:%M %p").lstrip("0")
+
+
+def short_timezone(dt):
+    name = dt.tzname()
+    if name and len(name) <= 6:
+        return name
+    offset = dt.strftime("%z")
+    return offset[:3] + ":" + offset[3:]
 
 
 def resolve_display_font():
@@ -853,9 +980,6 @@ ec_en_frd = ECWeather(station_id='NB/s0000250', language='english')
 ec_en_hal = ECWeather(station_id='NS/s0000318', language='english')
 ec_en_stj = ECWeather(station_id='NL/s0000280', language='english')
 
-# total number of groups broken up to update sections of weather data, to keep update time short
-grouptotal = 3 
-
 # create time check updated list for weather_udpdate
 updt_tstp = [0,0,0,0]
 
@@ -866,6 +990,10 @@ real_forecast_date = ""
 # Update Weather Information
 debug_msg("ROOT-launching weather update",1)
 weather_update(0) # update all cities
+
+# Update all weather again on every hour from now on
+debug_msg("ROOT-scheduling hourly weather updates",1)
+root.after(ms_until_next_hour(datetime.datetime.now()), scheduled_weather_update)
 
 # Middle Section (Cycling weather pages, every 30sec)
 debug_msg("ROOT-launching weather_page",1)
@@ -891,7 +1019,7 @@ except pygame.error as exc:
 
 # Bottom Scrolling Text (City of Winnipeg RSS Feed)
 debug_msg("ROOT-launching bottom_marquee",1)
-bottom_marquee(grouptotal)
+bottom_marquee()
 
 # loop program  
 root.mainloop()
