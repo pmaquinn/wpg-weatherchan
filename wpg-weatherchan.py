@@ -576,9 +576,15 @@ def weather_update(group):
             debug_msg("WEATHER_UPDATE-yesterday's observations unavailable: " + repr(exc), 1)
 
     async def update_stations():
-        updates = [station.update() for station in stations]
+        limit = asyncio.Semaphore(3)
+
+        async def limited(coro):
+            async with limit:
+                return await coro
+
+        updates = [limited(station.update()) for station in stations]
         if history is not None:
-            updates.append(history.update())
+            updates.append(limited(history.update()))
         return await asyncio.gather(*updates, return_exceptions=True)
 
     try:
