@@ -48,7 +48,7 @@ Yesterday's high, low, and precipitation come from Environment Canada's daily
 historical observations for Winnipeg airport. The date is based on Winnipeg
 local time. Values display as `--` until the observations are available.
 
-Tested on Raspberry Pi Zero and Raspberry Pi 3B+. This fork optimizes the code to use smaller chunks when updating, as previously it was timing out on the slower Pi Zero. 3B+ is recommended, however, a requirement. 
+Tested on Raspberry Pi Zero and Raspberry Pi 3B+. This fork optimizes the code to use smaller chunks when updating, as previously it was timing out on the slower Pi Zero. 3B+ is recommended, however, **not** a requirement. 
 
 The Composite video output in the Raspberry Pi runs at 720x480, so I recommend setting the display to this and not 640x480 (which added a black bar on the side for me).
 
