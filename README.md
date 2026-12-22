@@ -38,9 +38,9 @@ Run the program
 Profit
 
 
-**This fork uses the WeatherStar3000 Font from (TWCClassics)[https://twcclassics.com/downloads.html].** This Font is a better match to Winnipeg's old WeatherStar II system that was used back in the day. 
+**This fork uses the WeatherStar3000 Font from [TWCClassics](https://twcclassics.com/downloads.html).** This Font is a better match to Winnipeg's old WeatherStar II system that was used back in the day. 
 
-It also uses the fonts VCR OSD Mono (https://www.dafont.com/vcr-osd-mono.font) and 7-Segment Normal (https://blogfonts.com/7-segment-normal.font).
+It also uses the fonts [VCR OSD Mono](https://www.dafont.com/vcr-osd-mono.font) and [7-Segment Normal](https://blogfonts.com/7-segment-normal.font).
 
 If Star3000 is unavailable, the text falls back to VCR OSD Mono, and should that be Unavailable, it falls back to tkinter's built in font.
 
